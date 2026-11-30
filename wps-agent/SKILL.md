@@ -9,7 +9,7 @@ description: 通过 WPS Agent API Key 读取、总结或编辑金山文档和 WP
 
 脚本优先读取当前进程中的 `AGENT_API_KEY`。变量为空时，Unix 系统会尝试从用户目录下的 Zsh、Bash 或 `.profile` 启动文件读取单行字面量赋值。最后读取 `~/.config/wps-agent/config.json` 中的 `api_key` 字符串，绝对路径形式的 `XDG_CONFIG_HOME` 可替代 `~/.config`。启动文件仅作文本读取，Access Token 只在进程内复用。不要在命令参数、聊天、日志或仓库文件中放入真实凭证。
 
-密钥在 WPS **个人中心 → AI 服务 → 我的 AI Agent → 创建 AI 助理** 获取。创建后确认授权并立即复制密钥。缺少凭证时，提示用户在本地配置，桌面启动场景可使用 JSON 文件。令牌或权限错误请区分换票失败、助理授权缺失和目标文档访问权限。重置密钥后更新正在使用的配置。 [官方认证说明](https://www.kdocs.cn/l/cpSf5NCLgM4i)
+密钥在 WPS **个人中心 → AI 服务 → 我的 AI Agent → 创建 AI 助理** 获取。创建后确认授权并立即复制密钥。缺少凭证时，请用户在本地配置；无法通过 shell 环境变量提供密钥的场景可使用 JSON 文件。令牌或权限错误请区分换票失败、助理授权缺失和目标文档访问权限。重置密钥后更新正在使用的配置。 [官方认证说明](https://www.kdocs.cn/l/cpSf5NCLgM4i)
 
 ## 定位和读取
 
