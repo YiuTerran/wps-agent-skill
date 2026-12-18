@@ -1,6 +1,6 @@
 # WPS Agent Skill
 
-`wps-agent` 使用 Agent API Key 直连 WPS V7 API，支持读取分享链接、编辑智能文档、下载和回传 Office 文件、更新在线表格单元格以及读写多维表格记录。运行脚本需要 Python 3.10+ 和网络。原件传输和 API 调用使用 Python 标准库。上传智能文档图片和部分 Office 本地解析需要对应的 Python 库。
+`wps-agent` 使用 Agent API Key 直连 WPS V7 API，支持列出团队盘和文件夹、读取分享链接、编辑智能文档、把智能文档导出为 Word（超宽表格自动切横向分页）、下载和回传 Office 文件、更新在线表格单元格以及读写多维表格记录。运行脚本需要 Python 3.10+ 和网络。原件传输、API 调用和 Word 导出使用 Python 标准库。上传智能文档图片和部分 Office 本地解析需要对应的 Python 库。
 
 ## 创建 WPS Agent API Key
 
@@ -58,4 +58,13 @@ cp -R wps-agent /path/to/skills/
 python3 wps-agent/scripts/document.py inspect --link 'https://www.kdocs.cn/l/cpSf5NCLgM4i'
 ```
 
-各格式的读写用法见 [SKILL.md](wps-agent/SKILL.md)。
+批量盘点与导出示例：
+
+```sh
+python3 wps-agent/scripts/drive.py drives
+python3 wps-agent/scripts/drive.py ls --drive 数字孪生 --json /tmp/tree.json
+python3 wps-agent/scripts/otl_fetch.py --file-id FILE_ID --out /tmp/wps-otl
+python3 wps-agent/scripts/otl_docx.py --input /tmp/wps-otl --out /tmp/doc.docx
+```
+
+各格式的读写用法见 [SKILL.md](wps-agent/SKILL.md)，团队盘遍历见 [drive.md](wps-agent/references/drive.md)，智能文档导出 Word 见 [airpage.md](wps-agent/references/airpage.md)。

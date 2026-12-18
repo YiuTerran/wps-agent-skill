@@ -23,7 +23,7 @@ API_ORIGIN = "https://openapi.wps.cn"
 CONTENT_ORIGIN = "https://api.wps.cn"
 READ_ATTEMPTS = 3          # 只读请求的重试次数（幂等，可安全重放）
 MAX_RETRY_TIMEOUT = 900    # 重试时的单次超时上限（秒）
-LINK_HOSTS = {"www.kdocs.cn", "kdocs.cn", "365.kdocs.cn", "weboffice.wps.cn"}
+LINK_HOSTS = {"www.kdocs.cn", "kdocs.cn", "365.kdocs.cn", "weboffice.wps.cn", "plus.wps.cn"}
 _SHELL_ASSIGNMENT = re.compile(r"[ \t]*(?:export[ \t]+)?AGENT_API_KEY=(.*)")
 _SHELL_LITERAL = re.compile(r"""(['"]?)([A-Za-z0-9._:/+=@%-]+)\1(?:[ \t]+#.*)?[ \t]*""")
 
@@ -73,6 +73,9 @@ def link_id(value: str) -> str:
         return value
     parsed = urllib.parse.urlsplit(value)
     match = re.fullmatch(r"/l/([A-Za-z0-9]+)/?", parsed.path)
+    if match is None and parsed.netloc.lower() == "plus.wps.cn":
+        # 企业团队盘的文件夹分享链接：https://plus.wps.cn/fab/ent/fl/<link_id>
+        match = re.fullmatch(r"/fab/ent/fl/([A-Za-z0-9]+)/?", parsed.path)
     if (parsed.scheme == "https" and parsed.netloc.lower() in LINK_HOSTS and match):
         return match[1]
     raise ValueError("需要 WPS HTTPS 分享链接或 link_id")

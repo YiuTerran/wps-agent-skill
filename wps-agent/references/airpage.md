@@ -139,3 +139,23 @@ Markdown 里的链接目标如果是本地文件，转换后仍会生成带 `hre
 **处理方式。** 脚本在转换前统一把它们整对换成 `<strong>…</strong>`：内容含反引号的一律换，其余按规范的 flanking 规则，开或闭有一边不成立就换。命中会打印「加粗：N 处 **…** 转换后不生效（紧贴标点，或内容含行内代码），已改用 <strong>」。只处理单行、内容不含尖括号的加粗，围栏代码块和行内代码内部的星号不动。`<strong>` 在正文段落、表格单元格、含行内代码的内容里都能保住 `style.bold`（实测写回后文本无多余字符，`range_marks` 为空；连续两个 `<strong>` 也不会粘连）。
 
 自己在源文档里写的时候，直接写 `<strong>…</strong>` 最省事，GitLab 上渲染也正确；靠加空格绕只在两端都加时有效，中文里多出的空格会显示出来，排版上不划算。
+
+## 导出为 Word
+
+`otl_docx.py` 把 `otl_fetch.py` 的输出目录转成 `.docx`，只依赖 Python 标准库（直接写 OOXML，不需要 Word、WPS 或 python-docx）：
+
+```sh
+python3 scripts/otl_fetch.py --file-id FILE_ID --out /tmp/wps-otl
+python3 scripts/otl_docx.py --input /tmp/wps-otl --out /tmp/doc.docx
+```
+
+渲染范围：标题（Heading 1–6，保留原编号）、正文与行内样式（加粗、斜体、颜色、底纹、上下标、行内代码、超链接）、有序/无序列表、代码块、引用、分割线、分栏、关联文档卡片（输出为链接）以及图片。图片按模型中的 `renderWidth/renderHeight` 等比缩放到版心或单元格内；缺失的图片写成 `[图片]`，数量记在输出的 `missingImages` 里。LaTeX 公式降级为纯文本（如 `\frac{a}{b}` → `(a)/(b)`），不是 Word 公式对象。
+
+超宽表格的处理：
+
+- 列宽按每列内容重算，表格用固定布局，列宽总和精确等于版心；首行加底纹并设置跨页重复（`tblHeader`）；
+- 普通表留在纵向版心（17cm）。装不进纵向版心的表——列数 ≥12、自然宽度超过 17cm 的 1.3 倍、或 10 列以上且超过 1.1 倍——单独切到 A4 横向分节（版心 26.7cm），表格结束后再切回纵向。横向节只包住宽表，不连带前后正文；
+- 列数越多字号越小：9pt 起，8 列 8.5、10 列 8、12 列 7.5、15 列 7、18 列及以上 6.5；装不下时再按 0.5pt 逐档降，最低 6.5pt；
+- 跨行/跨列单元格按占位网格还原成 `vMerge`/`gridSpan`，每行单元格数（含合并跨度）与 `tblGrid` 列数一致，不会出现行尾缺格或越界。
+
+每次运行在 stdout 输出一行 JSON：`blocks/tables/landscapeTables/sections/landscapeSections/images/missingImages`。批量导出时据此核对表格数、横向表页和图片是否齐全。浏览器预览里个别长 ASCII 路径可能显示为撑出表格边界，但 docx 用的是固定布局，Word/WPS 会在单元格内折行；这类表无需再加宽，值得抽查的是 10 列以上的横向表页有没有被裁切。

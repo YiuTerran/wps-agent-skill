@@ -4,9 +4,11 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import urllib.error
 import zipfile
 from email.message import Message
@@ -18,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wps-agent" / "scri
 import _wps
 import dbsheet
 import document
+import drive
 import file_write
+import otl_docx
 import otl_write
 import sheets
 
@@ -681,6 +685,222 @@ class TableTests(unittest.TestCase):
         self.assertEqual(dbsheet._snapshot_conflicts(baseline, sheet, current, ["t"], {"t": ["a"]}, False), [])
         self.assertEqual(dbsheet._snapshot_conflicts(baseline, sheet, current, ["t"], {}, True)[0]["field_id"], "b")
         self.assertTrue(dbsheet._verify_written(sheet, list(current.values()), {"t": {"b": "wanted"}}))
+
+
+class DriveTests(unittest.TestCase):
+    def test_team_drives_follow_page_tokens(self):
+        pages = [
+            {"items": [{"drive": {"id": "d1", "name": "数字孪生", "allotee_type": "group"},
+                        "group": {"id": "g1", "name": "数字孪生"}, "user_role": "owner"}],
+             "next_page_token": "p2"},
+            {"items": [{"drive": {"id": "d2", "name": "全员共享"}}]},
+        ]
+        with patch.object(drive._wps.client, "api", side_effect=pages) as api:
+            drives = drive.list_drives(5)
+        self.assertEqual([d["id"] for d in drives], ["d1", "d2"])
+        self.assertEqual(drives[0]["role"], "owner")
+        self.assertEqual(drives[0]["group_name"], "数字孪生")
+        self.assertEqual(api.call_args_list[0].args[1], "/v7/doclibs")
+        self.assertEqual(api.call_args_list[1].kwargs["query"]["page_token"], "p2")
+
+    def test_resolve_drive_accepts_id_or_unique_name(self):
+        drives = [{"id": "d1", "name": "数字孪生"}, {"id": "d2", "name": "解决方案"}]
+        with patch.object(drive, "list_drives", return_value=drives):
+            self.assertEqual(drive.resolve_drive("d2")["id"], "d2")
+            self.assertEqual(drive.resolve_drive("数字孪生")["id"], "d1")
+            with self.assertRaisesRegex(ValueError, "未找到团队盘"):
+                drive.resolve_drive("不存在")
+        with patch.object(drive, "list_drives", return_value=[{"id": "a", "name": "同名"}, {"id": "b", "name": "同名"}]):
+            with self.assertRaisesRegex(ValueError, "同名"):
+                drive.resolve_drive("同名")
+
+    def test_walk_builds_tree_and_respects_depth(self):
+        tree = {
+            "0": [{"id": "f1", "name": "产品研发", "type": "folder"},
+                  {"id": "x", "name": "汇总.otl", "type": "file", "size": 10}],
+            "f1": [{"id": "f2", "name": "基础平台", "type": "folder"},
+                   {"id": "y", "name": "需求.docx", "type": "file", "size": 20, "parent_id": "f1"}],
+            "f2": [{"id": "z", "name": "设计.otl", "type": "file", "size": 30, "parent_id": "f2"}],
+        }
+        calls = []
+
+        def fake_api(method, path, **kwargs):
+            parent = path.split("/files/")[1].split("/")[0]
+            calls.append(parent)
+            return {"items": tree.get(parent, [])}
+
+        with patch.object(drive._wps.client, "api", side_effect=fake_api):
+            nodes = drive.walk("d", "0", 5)
+            stats = drive.summarize(nodes)
+            shallow = drive.walk("d", "0", 5, depth=1)
+        self.assertEqual(stats["folders"], 2)
+        self.assertEqual(stats["files"], 3)
+        self.assertEqual(stats["bytes"], 60)
+        self.assertEqual(stats["kinds"], {".otl": 2, ".docx": 1})
+        nested = nodes[0]["children"][0]["children"]
+        self.assertEqual(nested[0]["path"], ["产品研发", "基础平台", "设计.otl"])
+        self.assertEqual(shallow[0]["children"], [])
+        self.assertEqual(calls.count("0"), 2)    # 两次遍历都从根开始
+        self.assertEqual(calls.count("f1"), 1)   # 浅层遍历不再进入子目录
+
+    def test_folder_share_link_is_accepted(self):
+        self.assertEqual(_wps.link_id("https://plus.wps.cn/fab/ent/fl/coTR6RVdiY5R"), "coTR6RVdiY5R")
+        self.assertEqual(_wps.link_id("https://www.kdocs.cn/l/abc123"), "abc123")
+        with self.assertRaises(ValueError):
+            _wps.link_id("https://plus.wps.cn.example.org/fab/ent/fl/coTR6RVdiY5R")
+
+
+class DocxExportTests(unittest.TestCase):
+    W = otl_docx.W_NS
+
+    @staticmethod
+    def _cell(text, colspan=1, rowspan=1):
+        return {"type": "tableCell", "attrs": {"colspan": colspan, "rowspan": rowspan},
+                "content": [{"type": "paragraph", "attrs": {},
+                             "content": [{"type": "text", "content": text}]}]}
+
+    @staticmethod
+    def _table(rows):
+        return {"type": "table", "attrs": {},
+                "content": [{"type": "tableRow", "attrs": {}, "content": [c for c in row if c]}
+                            for row in rows]}
+
+    def _model(self):
+        body = [
+            {"type": "heading", "attrs": {"level": 1, "listAttrs": {"referenceSerialNum": 1}},
+             "content": [{"type": "text", "content": "概述"}]},
+            {"type": "paragraph", "attrs": {"align": 1}, "content": [
+                {"type": "text", "content": "加粗", "attrs": {"bold": True, "color": {"fontColor": "#080F17"}}},
+                {"type": "text", "content": " code", "attrs": {"code": True}},
+                {"type": "text", "content": "链接", "attrs": {"link": {"href": "https://example.com/a?b=1&c=2"}}},
+                {"type": "br"},
+                {"type": "WPSDocument", "attrs": {"wpsDocumentName": "需求.xlsx",
+                                                   "wpsDocumentLink": "https://365.kdocs.cn/l/abc"}},
+                {"type": "latex", "attrs": {"latexStr": r"\frac{a}{b} \le c"}},
+            ]},
+            {"type": "paragraph", "attrs": {"listAttrs": {"type": 2, "level": 0}},
+             "content": [{"type": "text", "content": "第一项"}]},
+            {"type": "codeBlock", "attrs": {"lang": 25},
+             "content": [{"type": "text", "content": "echo 1\nline2"}]},
+            {"type": "blockQuote", "attrs": {}, "content": [{"type": "text", "content": "引用"}]},
+            {"type": "hr", "attrs": {}},
+        ]
+        body.append({"type": "picture", "attrs": {"sourceKey": "KEY1", "renderWidth": 400, "renderHeight": 200}})
+        # 三列合并表：A 跨两列，B 跨两行
+        body.append(self._table([
+            [self._cell("合并表头", colspan=2), self._cell("纵向合并", rowspan=2)],
+            [self._cell("甲"), self._cell("乙")],
+        ]))
+        # 13 列宽表：必须切到横向分节
+        body.append(self._table([[self._cell(f"列{i}") for i in range(1, 14)],
+                                 [self._cell(f"值{i}") for i in range(1, 14)]]))
+        body.append({"type": "paragraph", "attrs": {}, "content": [{"type": "text", "content": "结尾"}]})
+        return {"title": [{"type": "text", "content": "导出 测试"}], "mainBody": body}
+
+    def _convert(self, model, write_image=True):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        otl_dir = Path(directory.name) / "otl"
+        (otl_dir / "img").mkdir(parents=True)
+        if write_image:
+            (otl_dir / "img" / "0001_KEY1.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 16)
+        (otl_dir / "otl.model.json").write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+        out = Path(directory.name) / "out.docx"
+        return otl_docx.convert_model(otl_dir, out), out
+
+    def test_conversion_keeps_styles_tables_and_landscape_section(self):
+        stats, out = self._convert(self._model())
+        self.assertEqual(stats["tables"], 2)
+        self.assertEqual(stats["landscapeTables"], 1)
+        self.assertEqual(stats["sections"], 3)
+        self.assertEqual(stats["landscapeSections"], 1)
+        self.assertEqual((stats["images"], stats["missingImages"]), (1, 0))
+        with zipfile.ZipFile(out) as archive:
+            names = archive.namelist()
+            self.assertIn("word/media/image1.png", names)
+            for name in names:
+                if name.endswith((".xml", ".rels")):
+                    ET.fromstring(archive.read(name))
+            document = archive.read("word/document.xml").decode("utf-8")
+            rels = archive.read("word/_rels/document.xml.rels").decode("utf-8")
+        self.assertEqual(document.count('w:orient="landscape"'), 1)
+        self.assertEqual(document.count("<w:sectPr>"), 3)
+        self.assertEqual(document.count("<w:tblHeader/>"), 2)
+        self.assertEqual(document.count('<w:tblLayout w:type="fixed"/>'), 2)
+        self.assertIn("导出 测试", document)
+        self.assertIn("合并表头", document)
+        self.assertIn("(a)/(b) ≤ c", document)
+        self.assertNotIn("[图片]", document)
+        self.assertIn("需求.xlsx", document)
+        self.assertEqual(rels.count('TargetMode="External"'), 2)
+        self.assertIn("https://example.com/a?b=1&amp;c=2", rels)
+        self.assertIn("https://365.kdocs.cn/l/abc", rels)
+
+        root = ET.fromstring(document)
+        ns = {"w": self.W}
+        tables = list(root.iter(f"{{{self.W}}}tbl"))
+        self.assertEqual(len(tables), 2)
+        for tbl in tables:
+            grid = [int(col.get(f"{{{self.W}}}w")) for col in tbl.findall("w:tblGrid/w:gridCol", ns)]
+            width = int(tbl.find("w:tblPr/w:tblW", ns).get(f"{{{self.W}}}w"))
+            self.assertEqual(width, sum(grid))
+            for row in tbl.findall("w:tr", ns):
+                cells = 0
+                for cell in row.findall("w:tc", ns):
+                    span = cell.find("w:tcPr/w:gridSpan", ns)
+                    cells += int(span.get(f"{{{self.W}}}val")) if span is not None else 1
+                    self.assertIsNone(cell.find("w:tcPr/w:tblBorders", ns))
+                self.assertEqual(cells, len(grid))
+        merged = tables[0]
+        self.assertIsNotNone(merged.find(".//w:tcPr/w:gridSpan[@w:val='2']", ns))
+        self.assertIsNotNone(merged.find(".//w:tcPr/w:vMerge[@w:val='restart']", ns))
+        self.assertIsNotNone(merged.find(".//w:tcPr/w:vMerge", ns))
+
+    def test_missing_image_falls_back_to_placeholder(self):
+        stats, out = self._convert(self._model(), write_image=False)
+        self.assertEqual((stats["images"], stats["missingImages"]), (0, 1))
+        with zipfile.ZipFile(out) as archive:
+            self.assertNotIn("word/media/image1.png", archive.namelist())
+            self.assertIn("[图片]", archive.read("word/document.xml").decode("utf-8"))
+
+    def test_wide_table_layout_thresholds(self):
+        def table(ncols):
+            row = [{"cspan": 1, "rspan": 1, "paras": [{"runs": [{"t": "text", "text": "值"}], "align": 1}]}
+                   for _ in range(ncols)]
+            return {"kind": "table", "rows": [row, row], "ncols": ncols}
+
+        narrow = otl_docx.plan_table(table(3))
+        self.assertFalse(narrow["landscape"])
+        self.assertAlmostEqual(sum(narrow["widths"]), otl_docx.PORTRAIT_CM, places=6)
+        self.assertEqual(narrow["fs"], 9.0)
+        wide = otl_docx.plan_table(table(13))
+        self.assertTrue(wide["landscape"])
+        self.assertAlmostEqual(sum(wide["widths"]), otl_docx.LANDSCAPE_CM, places=6)
+        self.assertLessEqual(wide["fs"], 9.0)
+        forced = otl_docx.plan_table(table(13), allow_landscape=False)
+        self.assertFalse(forced["landscape"])
+        self.assertAlmostEqual(sum(forced["widths"]), otl_docx.PORTRAIT_CM, places=6)
+        crowded = otl_docx.plan_table(table(20))
+        self.assertEqual(crowded["fs"], 6.5)
+        self.assertAlmostEqual(sum(crowded["widths"]), otl_docx.LANDSCAPE_CM, places=6)
+
+    def test_merged_cells_occupy_grid_positions(self):
+        cell = lambda text, cs=1, rs=1: {"cspan": cs, "rspan": rs,
+                                         "paras": [{"runs": [{"t": "text", "text": text}], "align": 1}]}  # noqa: E731
+        table = {"kind": "table", "ncols": 3, "rows": [
+            [cell("表头", cs=2), cell("纵", rs=2)],
+            [cell("甲"), cell("乙")],
+        ]}
+        plan = otl_docx.plan_table(table)
+        occ = plan["occ"]
+        self.assertEqual((occ[0][0]["cs"], occ[0][0]["rs"]), (2, 1))
+        self.assertEqual(occ[1][2]["dr"], 1)            # 第二行第三列是跨行延续
+        self.assertEqual(occ[1][0]["cell"]["paras"][0]["runs"][0]["text"], "甲")
+        self.assertEqual(occ[0][1]["dc"], 1)            # 被跨列占据
+
+    def test_latex_fallback_is_readable_text(self):
+        self.assertEqual(otl_docx.latex_to_text(r"\frac{a}{b} \le c"), "(a)/(b) ≤ c")
+        self.assertEqual(otl_docx.latex_to_text(r"\sqrt{x^2} \times 2"), "√(x^2) × 2")
 
 
 if __name__ == "__main__":

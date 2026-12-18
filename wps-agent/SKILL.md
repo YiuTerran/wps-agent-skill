@@ -15,10 +15,13 @@ description: 通过 WPS Agent API Key 读取、总结或编辑金山文档和 WP
 
 1. 有分享链接时运行 `python3 scripts/document.py inspect --link '<WPS 分享链接>'`，从返回结果确认 `file_id`、`drive_id` 和文档类型。`/l/` 里的值是 `link_id`，也可以直接传给 `--link`。已有 `file_id` 时用 `--file-id`，必要时加 `--drive-id`。
 2. 只需要正文时，用 `python3 scripts/document.py read --link '<分享链接>' --out '<临时目录>/doc.md'`。默认 Markdown，`--format plain` 获取纯文本。查看脚本报告的部分导出状态。需要附件、实时单元格、完整 Office 原件或记录明细时，使用下表对应路线。
+3. 需要盘点团队盘或文件夹时，用 `python3 scripts/drive.py drives` 查可见团队盘，`python3 scripts/drive.py ls --drive '<ID 或名称>' [--json tree.json]` 递归列目录；遍历出的文件再按下表选脚本下载或导出，不必逐个要分享链接。
 
 | 对象和任务 | 脚本 | 参考 |
 | --- | --- | --- |
+| 团队盘与文件夹的目录遍历、批量盘点 | `drive.py` | [团队盘与目录](references/drive.md) |
 | 智能文档 `.otl` 的正文、附件或局部编辑 | `otl_fetch.py`、`otl_write.py` | [智能文档](references/airpage.md) |
+| 智能文档导出 Word（含超宽表格处理） | `otl_docx.py` | [智能文档](references/airpage.md#导出为-word) |
 | 普通 Office 文件下载、编辑、上传 | `file_fetch.py`、`file_write.py` | [Office 文件](references/office.md) |
 | 在线 `.xlsx` 或 `.ksheet` 的值和公式 | `sheets.py` | [在线表格](references/sheets.md) |
 | 多维表格 `.dbt` 的结构、记录和附件 | `dbsheet.py` | [多维表格](references/dbsheet.md) |
@@ -39,4 +42,5 @@ description: 通过 WPS Agent API Key 读取、总结或编辑金山文档和 WP
 - 指向本地文件的链接一律先改成纯文本：`[详细设计](docs/a.md)`、`[脚本](../src/x.py)`、`[附录](#附录A)` 这类目标在云端不存在，转换后仍带 `href` 但点不开，同步上去就成了死链接。脚本在转换前摘掉链接只留文字，`http/https/mailto` 等外部链接原样保留，图片链接不受影响；围栏和行内代码里的示例不动。引用式链接（`[文字][id]` + `[id]: 本地路径`）脚本只提示不处理，遇到时改写成行内链接。
 - 加粗有两种写法会被转换判成普通文本：一是星号紧贴中文标点（`我**“测试”**一下` 里 `**` 左侧是汉字、右侧是引号，两侧都不算空白，CommonMark 判定既不能开也不能闭，星号原样裸露；引号、括号、书名号、逗号、句号、顿号、分号、冒号、破折号、省略号、叹号、问号、英文引号全中招，只在单侧加空格只修一半，必须两侧都留空格）；二是加粗内容含行内代码（`我**`ST_CD`**一下`、`**`HD_UNIT`（说明）**与…`，外侧贴着文字就裸露，多对连续时还会把闭合星号后的文字吞进加粗）。GitHub/GitLab 渲染同理，不是 WPS 特有。脚本在转换前把这两类整对换成 `<strong>…</strong>`（正文、表格单元格、含行内代码的都能保住样式）并打印数量；写新文档时直接写 `<strong>` 最省事。
 - 判断云端正文状态以块树为准，不要用导出接口：导出有缓存，会返回写入前的旧正文。`otl_write.py --count-blocks` 直接读块树并打印类型分布与首末块。
+- 智能文档导出 Word 用 `otl_docx.py`：只依赖 Python 标准库，超宽表自动切 A4 横向分节（列数 ≥12 等条件），固定布局、降字号，不裁切列；表格合并单元格保留。限制：公式降级为纯文本，列表用符号或序号前缀呈现，标题编号是文本不是 Word 自动编号域。每次转换输出 `tables/landscapeTables/sections/images/missingImages` 供核对。
 - 成功以目标内容回读为准。云端内容的回读验证和版式检查分别报告。只在用户授权的目标执行云端写入。
