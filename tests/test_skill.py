@@ -579,11 +579,29 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(otl_write.report_table_widths(blocks, 0, progress=messages.append), 0)
 
     def test_airpage_keeps_original_heading_numbers(self):
-        md = "## 4.1 概述\n\n正文里的 4.1 不动\n\n### 4.1.1 细节\n\n## 前言"
+        md = (
+            "## 1.文档说明\n\n"
+            "## 4.1 概述\n\n"
+            "正文里的 4.1 不动\n\n"
+            "### 4.1.1 细节\n\n"
+            "### 8.6任务作业轨迹\n\n"
+            "## 2026年度总结\n\n"
+            "```python\n"
+            "# 1. 代码注释里的编号不动\n"
+            "# 4.1 也不动\n"
+            "```\n\n"
+            "## 前言"
+        )
         masked, count = otl_write.mask_heading_numbers(md)
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 4)
+        self.assertIn("## \u20631.文档说明", masked)
         self.assertIn("## \u20634.1 概述", masked)
+        self.assertIn("### \u20634.1.1 细节", masked)
+        self.assertIn("### \u20638.6任务作业轨迹", masked)
         self.assertIn("正文里的 4.1 不动", masked)
+        self.assertIn("\n## 2026年度总结", masked)
+        self.assertIn("\n# 1. 代码注释里的编号不动\n", masked)
+        self.assertIn("\n# 4.1 也不动\n", masked)
         self.assertIn("\n## 前言", masked)
 
         blocks = [{"heading": {"block_id": "h", "elements": [

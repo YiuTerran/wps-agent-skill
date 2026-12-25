@@ -42,10 +42,12 @@ TABLE_OVERFLOW_TOLERANCE = 0.05
 DEFAULT_IMG_PCT = 86
 #: `<img src="...">` 与 `![alt](...)`，按出现顺序 —— 与 convert 出的 picture 块一一对应。
 IMAGE_RE = re.compile(r'<img[^>]*?\bsrc="([^"]+)"|!\[[^\]]*\]\(([^)\s]+)\)', re.IGNORECASE)
-#: 编号标题，如 `## 4.1 概述`。convert 会把它当成自动编号，把编号从文本里吃掉，
-#: 编号变成重组后的 1、2、3…；改写原文编号才能对上正文里的「按 4.1 执行」。
-#: 加粗、行内代码、去空格、反斜杠转义、HTML 实体都试过，转换前都会被还原成数字开头。
-HEADING_NUMBER_RE = re.compile(r"^(#{1,6}[ \t]+)(\d+(?:\.\d+)*)(?=[ \t]|$)")
+#: 编号标题，如 `## 4.1 概述`、`### 8.6任务作业轨迹`、`## 1.文档说明`。convert 会把它当成
+#: 自动编号，把编号从文本里吃掉，编号变成重组后的 1、2、3…；改写原文编号才能对上正文里的
+#: 「按 4.1 执行」。加粗、行内代码、去空格、反斜杠转义、HTML 实体都试过，转换前都会被还原成数字开头。
+HEADING_NUMBER_RE = re.compile(
+    r"^(#{1,6}[ \t]+)(?:\d+(?:\.\d+)+\.?|\d+\.|\d+(?=[ \t]|$))"
+)
 #: 挡住行首的不可见字符（U+2063 INVISIBLE SEPARATOR）。转换后抹掉，标题文本与原文一致。
 HEADING_MASK = "\u2063"
 
@@ -988,19 +990,32 @@ def file_digest(path: str) -> str:
 def mask_heading_numbers(md: str) -> tuple[str, int]:
     """在编号标题的行首插入不可见占位符，返回（新 Markdown, 处理条数）。
 
-    WPS 的 Markdown 转换把 `## 4.1 概述` 当成自动编号：编号从文本里消失，标题改成
-    重组后的 1、2、3…。行首多一个不可见字符后不再命中该规则，转换后抹掉即得原文。
+    WPS 的 Markdown 转换把 `## 4.1 概述`、`### 8.6任务作业轨迹`、`## 1.文档说明` 等当成自动编号：
+    编号从文本里消失，标题改成重组后的 1、2、3…。行首多一个不可见字符后不再命中该规则，
+    转换后抹掉即得原文。围栏代码块内的 `# ...` 注释跳过，避免误计掩码数。
     """
-    lines: list[str] = []
     masked = 0
-    for line in md.splitlines():
-        match = HEADING_NUMBER_RE.match(line)
-        if match:
-            head = match.group(1)
-            line = head + HEADING_MASK + line[len(head):]
-            masked += 1
-        lines.append(line)
-    return "\n".join(lines), masked
+
+    def mask_chunk(chunk: str) -> str:
+        nonlocal masked
+        out: list[str] = []
+        for line in chunk.splitlines(keepends=True):
+            match = HEADING_NUMBER_RE.match(line)
+            if match:
+                head = match.group(1)
+                line = head + HEADING_MASK + line[len(head):]
+                masked += 1
+            out.append(line)
+        return "".join(out)
+
+    pieces: list[str] = []
+    last = 0
+    for fence in FENCE_RE.finditer(md):
+        pieces.append(mask_chunk(md[last:fence.start()]))
+        pieces.append(fence.group(0))
+        last = fence.end()
+    pieces.append(mask_chunk(md[last:]))
+    return "".join(pieces), masked
 
 
 def unmask_headings(blocks: list) -> int:
